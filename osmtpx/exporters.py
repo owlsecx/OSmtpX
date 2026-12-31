@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .accepted import accepted_text
+from .html_report import report_to_html
 import csv
 import io
 import json
@@ -56,7 +58,7 @@ def report_to_txt(report: Dict[str, Any], min_sev: str = "info") -> str:
         for n in report["notes"]:
             w("  - " + n + "\n")
     w("\n" + __website__ + "\n")
-    return out.getvalue()
+    return out.getvalue() + accepted_text(report)
 
 def _md_escape(s: str) -> str:
     return s.replace("|", "\\|").replace("\n", " ")
@@ -124,7 +126,7 @@ def report_to_md(report: Dict[str, Any], min_sev: str = "info") -> str:
         L.append("")
     L.append("---")
     L.append("_OSmtpX " + __version__ + " · " + __website__ + "_")
-    return "\n".join(L) + "\n"
+    return "\n".join(L) + "\n" + accepted_text(report, "md")
 
 def report_to_json(report: Dict[str, Any], min_sev: str = "info") -> str:
     return json.dumps(filtered_report(report, min_sev), indent=2, ensure_ascii=False)
@@ -190,4 +192,5 @@ def report_to_sarif(report: Dict[str, Any], min_sev: str = "info") -> str:
 EXPORTERS = {
     "txt": (report_to_txt, ".txt"), "md": (report_to_md, ".md"), "json": (report_to_json, ".json"),
     "csv": (report_to_csv, ".csv"), "sarif": (report_to_sarif, ".sarif"),
+    "html": (report_to_html, ".html"),
 }

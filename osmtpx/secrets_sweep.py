@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .presence import path_exists, path_is_file
 import stat
 from pathlib import Path
 
@@ -58,7 +59,7 @@ def sweep_filesystem(ctx: AuditContext) -> None:
     for t in ctx.targets:
         for part in t.parts:
             try:
-                if part and part.exists():
+                if part and path_exists(part):
                     m = part.stat().st_mode
                     if m & stat.S_IWOTH:
                         ctx.add("FS003", None, 0, str(part) + "  " + _mode_str(m), path=str(part))
@@ -67,7 +68,7 @@ def sweep_filesystem(ctx: AuditContext) -> None:
     if ctx.root is not None:
         for rel in _SECRET_CANDIDATES:
             real = ctx.root / rel
-            if real.is_file():
+            if path_is_file(real):
                 done.add(str(real))
                 check_secret_file(ctx, real, "/" + rel, "secret")
     if not CONFIG.get("follow_refs", True):
@@ -81,7 +82,7 @@ def sweep_filesystem(ctx: AuditContext) -> None:
             cands += [Path(str(real) + ext) for ext in (".db", ".lmdb", ".cdb")]
         found = False
         for c in cands:
-            if c.is_file():
+            if path_is_file(c):
                 found = True
                 if str(c) not in done:
                     done.add(str(c))

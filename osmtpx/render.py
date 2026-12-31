@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .accepted import accepted_text
 from typing import Any, Dict, Optional
 
 from .colours import C, color
@@ -81,6 +82,7 @@ def render_report(report: Dict[str, Any], min_sev: str = "info", verbose: bool =
         for n in report["notes"]:
             print("  │ " + color("·", C.DIM) + " " + color(n, C.DIM))
     render_summary(report, min_sev)
+    print(accepted_text(report), end="")
 
 def render_compact(report: Dict[str, Any], min_sev: str = "info") -> None:
     shown = filter_findings(report, min_sev)

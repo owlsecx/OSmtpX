@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .modules import module_compare
 import sys
 import time
 
@@ -24,6 +25,7 @@ _MENU_ITEMS = [
     ("9",  C.MAGENTA, "Hardened Templates",  "reference configs per MTA"),
     ("10", C.BLUE,    "Last Report",         "compact view & export (TXT/MD/JSON/CSV/SARIF)"),
     ("11", C.BLUE,    "Self-Test Demo",      "weak vs hardened lab, verify detections"),
+    ("C",  C.CYAN,    "Compare Reports",     "what is new, what was resolved"),
     ("S",  C.YELLOW,  "Settings",            "severity floor, fail-on, perms ..."),
     ("A",  C.YELLOW,  "About",               "version & coverage"),
     ("X",  C.RED,     "Exit",                ""),
@@ -41,6 +43,7 @@ _DISPATCH = {
     "9":  module_templates,
     "10": module_last,
     "11": module_demo,
+    "C":  module_compare,
     "S":  module_settings,
     "A":  module_about,
 }
@@ -53,11 +56,7 @@ def main_menu() -> None:
             print(f"  {color('['+key+']', clr):<{14 if no_color() else 23}}{color(f'{label:<20}', C.WHITE)} {desc_s}")
         print()
         print(color("─" * min(terminal_width(), 70), C.CYAN))
-        try:
-            choice = input(color("[»] Select option: ", C.YELLOW)).strip().upper()
-        except EOFError:
-            print(color(f"\n  [✔] Goodbye! — {__website__}\n", C.GREEN))
-            sys.exit(0)
+        choice = input(color("[»] Select option: ", C.YELLOW)).strip().upper()
         if choice == "X":
             print(color(f"\n  [✔] Goodbye! — {__website__}\n", C.GREEN))
             sys.exit(0)

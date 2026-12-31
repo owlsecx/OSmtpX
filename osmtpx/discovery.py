@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .presence import path_entries, path_is_dir, path_is_file
 import re
 import time
 from pathlib import Path
@@ -54,7 +55,7 @@ def discover(root: Path) -> List[Target]:
     for kind, rels in _DISCOVERY:
         for rel in rels:
             p = root / rel
-            if p.is_file():
+            if path_is_file(p):
                 try:
                     targets.append(make_target(kind, p, "/" + rel))
                 except OSError as e:
@@ -63,7 +64,7 @@ def discover(root: Path) -> List[Target]:
         else:
             if kind == "exim":
                 confd = root / "etc/exim4/conf.d"
-                if confd.is_dir():
+                if path_is_dir(confd):
                     t = load_exim_confd(confd, "/etc/exim4/conf.d")
                     if t:
                         targets.append(t)
@@ -76,10 +77,10 @@ def load_exim_confd(confd: Path, display: str) -> Optional[Target]:
     chunks: List[str] = []
     for sub in order:
         d = confd / sub
-        if not d.is_dir():
+        if not path_is_dir(d):
             continue
-        for f in sorted(d.iterdir()):
-            if f.is_file() and not f.name.endswith((".dpkg-old", ".dpkg-dist", ".bak", "~")):
+        for f in sorted(path_entries(d)):
+            if path_is_file(f) and not f.name.endswith((".dpkg-old", ".dpkg-dist", ".bak", "~")):
                 try:
                     chunks.append(read_text_file(f))
                     parts.append(f)

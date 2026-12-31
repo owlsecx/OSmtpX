@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+from .compare import DIFF_FORMATS, compare_reports, read_report, render_diff
+from .recognise import why_unknown
+from .presence import denied_notes
+from .accepted import load_accepted
+from .accepted import apply_accepted
+from .presence import path_is_dir, path_is_file
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -32,13 +38,26 @@ def _ask_path(prompt: str, default: str = "", want_dir: bool = False) -> Optiona
     if not raw:
         err("No path entered."); return None
     p = Path(raw).expanduser()
-    if want_dir and not p.is_dir():
+    if want_dir and not path_is_dir(p):
         err("Not a directory: " + str(p)); return None
-    if not want_dir and not p.is_file():
+    if not want_dir and not path_is_file(p):
         err("Not a file: " + str(p)); return None
     return p
 
+def _without_accepted(rep: Dict[str, Any]) -> Dict[str, Any]:
+    """Leave out what the list of the settings accepts, and say what could not be read."""
+    if CONFIG.get("accept_file"):
+        try:
+            rep = apply_accepted(rep, load_accepted(CONFIG["accept_file"]))
+        except (OSError, ValueError) as e:
+            err("Accepted list not used: " + str(e))
+    for note in denied_notes():
+        warn(note)
+    return dict(rep, min_severity=CONFIG.get("min_severity", "info"))
+
+
 def _finish(rep: Dict[str, Any]) -> None:
+    rep = _without_accepted(rep)
     _remember(rep)
     min_sev = norm_sev(CONFIG.get("min_severity"), "info")
     render_report(rep, min_sev)
@@ -75,18 +94,22 @@ def _single_file(kind_hint: str, title: str, default: str) -> None:
         if guessed not in ("unknown", kind_hint) and not (kind_hint == "exim" and guessed == "debian-exim"):
             warn("Content looks like '" + guessed + "' — auditing as " + guessed + ".")
             t.kind = guessed
+    why = why_unknown(p)
+    if why:
+        err(f"Not graded: {p} ({why})")
+        return
     targets = [t]
     if t.kind == "postfix-main":
         mc = p.parent / "master.cf"
-        if mc.is_file() and confirm("Also audit " + str(mc) + "?", True):
+        if path_is_file(mc) and confirm("Also audit " + str(mc) + "?", True):
             targets.append(make_target("postfix-master", mc))
     if t.kind == "exim":
         dc = p.parent / "update-exim4.conf.conf"
-        if dc.is_file() and confirm("Also audit " + str(dc) + "?", True):
+        if path_is_file(dc) and confirm("Also audit " + str(dc) + "?", True):
             targets.append(make_target("debian-exim", dc))
     if t.kind == "sendmail":
         ac = p.parent / "access"
-        if ac.is_file() and confirm("Also audit access map " + str(ac) + "?", True):
+        if path_is_file(ac) and confirm("Also audit access map " + str(ac) + "?", True):
             targets.append(make_target("access", ac))
     root = infer_root(p)
     if root:
@@ -165,6 +188,23 @@ def module_demo() -> None:
     rc = run_demo(verbose=True)
     if rc != 0:
         err("Self-test FAILED (exit code " + str(rc) + ")")
+
+def module_compare() -> None:
+    print_header("Compare two reports")
+    info("Two JSON reports of OSmtpX; a line that only moved is no difference.")
+    old = ask("Older report")
+    new = ask("Newer report") if old else ""
+    if not new:
+        err("No path entered.")
+        return
+    try:
+        diff = compare_reports(read_report(old), read_report(new))
+    except (OSError, ValueError) as e:
+        err(str(e))
+        return
+    render_diff(diff)
+    offer_save(DIFF_FORMATS["html"](diff), "osmtpx-comparison.html")
+
 
 def module_settings() -> None:
     while True:

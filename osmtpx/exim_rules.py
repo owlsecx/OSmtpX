@@ -171,6 +171,8 @@ def audit_exim(t: Target, ctx: AuditContext) -> None:
         plaintext = drv == "plaintext" or pub in ("PLAIN", "LOGIN")
         if not plaintext:
             continue
+        if drv == "plaintext" and "server_condition" not in opts:
+            continue                                 # client side only, never advertised
         sac = opts.get("server_advertise_condition", ("", 0))[0]
         if not global_tls_gate and not re.search(r"tls_(in_)?cipher|encrypted", sac):
             ctx.add("EX007", t, a["line"], a["name"] + ": driver=" + drv + " public_name=" + pub

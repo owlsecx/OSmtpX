@@ -1,5 +1,16 @@
 from __future__ import annotations
 
+from .recognise import why_unknown
+from .presence import denied_notes
+from .compare import show_diff
+from .compare import read_report
+from .compare import compare_reports
+from .accepted import apply_accepted
+from .accepted import load_accepted
+from .colours import _strip_ansi
+import io
+import contextlib
+from .presence import path_is_dir, path_is_file
 import argparse
 import sys
 from pathlib import Path
@@ -9,7 +20,7 @@ from .colours import no_color, set_no_color
 from .config import CONFIG
 from .context import Target
 from .discovery import discover, infer_root, make_target, run_audit, sniff_kind
-from .exporters import EXPORTERS, report_to_txt
+from .exporters import EXPORTERS
 from .findings import MTAS, norm_sev, sev_at_least
 from .identity import __version__
 from .render import render_compact, render_report
@@ -28,6 +39,8 @@ _EPILOG = """examples:
   OSmtpX --smtpd /etc/mail/smtpd.conf --fail-on high
   OSmtpX --root / --sarif osmtpx.sarif --json osmtpx.json --md report.md
   OSmtpX --list-rules        OSmtpX --explain PF003     OSmtpX --template postfix
+  OSmtpX --root /mnt/image -o report.html --accept accepted.json
+  OSmtpX --root /mnt/image --baseline old.json    what is new, what was resolved
   OSmtpX --demo                                   self-test (exit 3 on missed detection)
 
 exit codes: 0 ok · 1 error/no input · 2 findings ≥ --fail-on · 3 self-test failed
@@ -53,7 +66,7 @@ def _cli_targets(args: argparse.Namespace) -> Tuple[List[Target], Optional[Path]
     root: Optional[Path] = None
     if args.root:
         root = Path(args.root).expanduser()
-        if not root.is_dir():
+        if not path_is_dir(root):
             errors.append("root is not a directory: " + str(root))
         else:
             targets.extend(discover(root))
@@ -67,7 +80,7 @@ def _cli_targets(args: argparse.Namespace) -> Tuple[List[Target], Optional[Path]
     for kind, val in singles:
         for path in (val or []):
             p = Path(path).expanduser()
-            if not p.is_file():
+            if not path_is_file(p):
                 errors.append("not a file: " + str(p)); continue
             try:
                 t = make_target(kind, p)
@@ -101,6 +114,10 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
     g_out.add_argument("--fail-on", metavar="SEV", help="exit 2 if any finding ≥ SEV")
     g_out.add_argument("--format", choices=list(EXPORTERS), help="print report to stdout in this format")
     g_out.add_argument("-o", "--output", metavar="FILE", help="write --format output to FILE")
+    g_out.add_argument("--accept", metavar="FILE", help="JSON list of accepted findings (see the README)")
+    g_out.add_argument("--baseline", metavar="OLD.json",
+                        help="audit, then show what is new and what was resolved since a saved report")
+    g_out.add_argument("--compare", nargs=2, metavar=("OLD.json", "NEW.json"), help="compare two saved reports")
     for k in EXPORTERS:
         g_out.add_argument("--" + k, metavar="FILE", dest="export_" + k, help="also export " + k.upper() + " to FILE")
     g_out.add_argument("-q", "--quiet", action="store_true", help="compact table, no passed checks")
@@ -128,8 +145,22 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
         if not fail_on or fail_on == "pass":
             parser.error("--fail-on must be one of critical, high, medium, low, info")
 
+    by_name = Path(args.output).suffix.lower().lstrip(".") if args.output else ""
+    fmt = args.format or (by_name if by_name in EXPORTERS else "txt")
+    if args.compare:
+        try:
+            diff = compare_reports(*(read_report(p) for p in args.compare))
+        except (OSError, ValueError) as e:
+            print(f"[ERROR] {e}", file=sys.stderr)
+            return 1
+        return show_diff(diff, fmt, args.output, fail_on or CONFIG.get("fail_on", "none"), _emit)
     if args.demo:
-        return run_demo(verbose=True)
+        if not args.output:
+            return run_demo(verbose=True)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = run_demo(verbose=True)
+        return _emit(_strip_ansi(buf.getvalue()), args.output) or rc
     if args.list_rules:
         mta = None if args.list_rules == "all" else args.list_rules.lower()
         if mta and mta not in MTAS:
@@ -157,20 +188,43 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
         print("[!] no MTA configuration files found", file=sys.stderr)
         return 1
 
+    named = {str(Path(p).expanduser()) for v in (args.main_cf, args.master_cf, args.exim, args.debian_exim, args.smtpd,
+                                                 args.sendmail, args.access) for p in v or []}
+    skipped = {str(t.real): why for t in targets if t.real for why in [why_unknown(t.real)] if why}
+    for p, why in skipped.items():
+        print(("[ERROR] " if p in named else "[!] skipped, ") + f"not graded: {p} ({why})", file=sys.stderr)
+    targets = [t for t in targets if str(t.real) not in skipped]
+    if not targets:
+        return 1
+    accepted = []
+    if args.accept or CONFIG.get("accept_file"):
+        try:
+            accepted = load_accepted(args.accept or CONFIG["accept_file"])
+        except (OSError, ValueError) as e:
+            print(f"[ERROR] {e}", file=sys.stderr)
+            return 1
     rep = run_audit(targets, root)
-    rc = 0
+    if accepted:
+        rep = apply_accepted(rep, accepted)
+    rep["notes"] += denied_notes()
+    rep["min_severity"] = min_sev
+    if args.baseline:
+        try:
+            diff = compare_reports(read_report(args.baseline), rep)
+        except (OSError, ValueError) as e:
+            print(f"[ERROR] {e}", file=sys.stderr)
+            return 1
+        return show_diff(diff, fmt, args.output, fail_on or CONFIG.get("fail_on", "none"), _emit)
+    rc = 1 if errors or any(p in named for p in skipped) else 0
     for k in EXPORTERS:
         dest = getattr(args, "export_" + k)
         if dest:
             fn, _ext = EXPORTERS[k]
             if _emit(fn(rep, min_sev), dest) != 0:
                 rc = 1
-    if args.format:
-        fn, _ext = EXPORTERS[args.format]
+    if args.format or args.output:
+        fn, _ext = EXPORTERS[fmt]
         if _emit(fn(rep, min_sev), args.output) != 0:
-            rc = 1
-    elif args.output:
-        if _emit(report_to_txt(rep, min_sev), args.output) != 0:
             rc = 1
     elif args.quiet:
         render_compact(rep, min_sev)
